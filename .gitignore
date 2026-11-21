@@ -1,0 +1,12 @@
+# secrets
+.env
+**/.env
+
+# test and audit artefacts
+artifacts/
+
+# local Claude Code project files
+.claude/
+*.log
+
+# back/ and front/ are submodules with their own .gitignore
