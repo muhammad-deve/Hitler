@@ -41,7 +41,7 @@ Browser mic ─ AudioWorklet (16 kHz linear16, 20 ms frames) ─ WebSocket ─�
               Deepgram Nova-3 live ◄─────────────────────────────────────┤  · turn-taking: speech_final starts a
               (interim + final, word timestamps, VAD events)             │    speculative reply, UtteranceEnd
                                                                          │    commits it (thinking pauses never
-              Gemini text (streamed) ─► sentence splitter ─► Gemini TTS  │    trigger a reply)
+              Claude text (streamed) ─► sentence splitter ─► Gemini TTS  │    trigger a reply)
               per sentence, streamed raw PCM (AUDIO_L16, 24 kHz) ────────┤  · barge-in, exam timers, report
                                                                          │
 Browser speaker ◄─ Web Audio gap-free queue ◄────────── WebSocket ◄──────┘
@@ -64,6 +64,7 @@ Browser speaker ◄─ Web Audio gap-free queue ◄─────────�
 | --- | --- |
 | `back/main.go` | Startup: `.env`, API smoke tests, asset generation, HTTP server |
 | `back/internal/session` | Live session: turn-taking, LLM → TTS pipeline, barge-in, exam phases, latency log, report |
+| `back/internal/claude` | Claude client for replies and the report; on failure the session uses Gemini |
 | `back/internal/gemini` | Gemini REST client: streamed chat, JSON output, streamed TTS, retries and hedged requests |
 | `back/internal/deepgram` | Deepgram live client with KeepAlive and automatic reconnect |
 | `back/internal/catalog` | Voices, scenarios, exams, topics, level guidance |
@@ -95,7 +96,7 @@ Requirements: Go 1.25+, Node 22+, and API keys for
 
 ```sh
 cp .env.example back/.env   # or keep .env at the project root; both are read
-# fill in GEMINI_API_KEY and DEEPGRAM_API_KEY
+# fill in GEMINI_API_KEY and DEEPGRAM_API_KEY, and optionally CLAUDE_API_KEY
 make build
 make run                    # http://localhost:8081
 ```
@@ -104,21 +105,25 @@ make run                    # http://localhost:8081
 
 | Variable | Default | |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | (required) | Text, TTS and report generation |
+| `GEMINI_API_KEY` | (required) | TTS, and the fallback for replies and the report |
 | `DEEPGRAM_API_KEY` | (required) | Live speech-to-text |
+| `CLAUDE_API_KEY` | | Generates replies and the report. Empty: Gemini generates them |
+| `CLAUDE_CHAT_MODEL` | `claude-haiku-5-5` | Conversation partner (thinking off). If it fails or produces no text within 3 s, Gemini answers |
+| `CLAUDE_REPORT_MODEL` | `claude-sonnet-5-5` | End-of-session report. If it fails or takes over 30 s, Gemini writes it |
 | `PORT` | `8081` | Page, API and WebSocket |
-| `GEMINI_CHAT_MODEL` | `gemini-3-flash-preview` | Conversation partner (thinking off). Chosen by measurement: steady ~1.0–1.3 s to first token, while `gemini-3.1-flash-lite` swung between 1 s and 29 s with 503 errors on this key |
+| `GEMINI_CHAT_MODEL` | `gemini-3-flash-preview` | Fallback conversation partner (thinking off). Chosen by measurement: steady ~1.0–1.3 s to first token, while `gemini-3.1-flash-lite` swung between 1 s and 29 s with 503 errors on this key |
 | `GEMINI_CHAT_FALLBACK_MODEL` | `gemini-3.1-flash-lite` | Used for replies and the report when the main model's quota is exhausted |
 | `GEMINI_TTS_MODEL` | `gemini-3.8-flash-lite-tts` | Speech |
-| `GEMINI_REPORT_MODEL` | `gemini-3-flash-preview` | End-of-session report (falls back to the chat model) |
+| `GEMINI_REPORT_MODEL` | `gemini-3-flash-preview` | Fallback report model (falls back to the chat model) |
 | `MAX_SESSION_MINUTES` | `20` | Hard session limit |
 | `SESSIONS_PER_HOUR_PER_IP` / `MAX_CONCURRENT_SESSIONS_PER_IP` | `20` / `2` | Abuse limits |
 | `GEMINI_HEDGE_MS` | `1800` | Start a parallel second request if the first has produced nothing after this long; `0` disables (saves quota) |
 | `SKIP_SMOKE_TEST` | | `1` skips the startup API checks |
 
 At startup the server sends one tiny request to Deepgram, one to the Gemini text
-model and one to Gemini TTS. An invalid key or an unknown model stops the server
-with a clear log message. If a service is only busy or rate-limited, the server
+model and one to Gemini TTS, plus one to Claude if its key is set. An invalid key
+or an unknown model stops the server with a clear log message (for Claude it only
+logs a warning, as Gemini takes over). If a service is only busy or rate-limited, the server
 logs a warning and starts anyway.
 
 > **Gemini quota:** free-tier keys allow only **10 TTS requests per day** for
