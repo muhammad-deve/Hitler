@@ -49,8 +49,9 @@ Browser speaker ◄─ Web Audio gap-free queue ◄─────────�
 
 - One Go binary serves the page, the JSON API (`/api/config`, `/api/latency`,
   `/api/health`), the voice previews (`/voices/…`) and the WebSocket (`/ws`), all
-  on `PORT` (8081). The frontend is TypeScript + Vite, built to static files and
-  embedded with `go:embed`.
+  on `PORT` (8080). The frontend is TypeScript + Vite, built to static files and
+  embedded with `go:embed`. In development the Vite server runs on 8081 and
+  proxies `/api`, `/voices` and `/ws` to the backend.
 - API keys stay on the server. The browser only talks to its own origin, and the
   WebSocket rejects other origins.
 - There is no database. Sessions live in memory. Limits: 20 minutes per session,
@@ -97,9 +98,17 @@ Requirements: Go 1.25+, Node 22+, and API keys for
 ```sh
 cp .env.example back/.env   # or keep .env at the project root; both are read
 # fill in GEMINI_API_KEY and DEEPGRAM_API_KEY, and optionally CLAUDE_API_KEY
-make build
-make run                    # http://localhost:8081
+make run                    # backend :8080 + frontend :8081 → http://localhost:8081
 ```
+
+Or start each half on its own, in two terminals:
+
+```sh
+cd back && make run         # Go server on :8080
+cd front && make run        # Vite on :8081, proxies to :8080 (BACKEND_URL to change)
+```
+
+`make serve` builds the single binary and runs it on :8081 (page + API in one process).
 
 `.env` variables:
 
@@ -110,7 +119,7 @@ make run                    # http://localhost:8081
 | `CLAUDE_API_KEY` | | Generates replies and the report. Empty: Gemini generates them |
 | `CLAUDE_CHAT_MODEL` | `claude-haiku-5-5` | Conversation partner (thinking off). If it fails or produces no text within 3 s, Gemini answers |
 | `CLAUDE_REPORT_MODEL` | `claude-sonnet-5-5` | End-of-session report. If it fails or takes over 30 s, Gemini writes it |
-| `PORT` | `8081` | Page, API and WebSocket |
+| `PORT` | `8080` | Page, API and WebSocket |
 | `GEMINI_CHAT_MODEL` | `gemini-3-flash-preview` | Fallback conversation partner (thinking off). Chosen by measurement: steady ~1.0–1.3 s to first token, while `gemini-3.1-flash-lite` swung between 1 s and 29 s with 503 errors on this key |
 | `GEMINI_CHAT_FALLBACK_MODEL` | `gemini-3.1-flash-lite` | Used for replies and the report when the main model's quota is exhausted |
 | `GEMINI_TTS_MODEL` | `gemini-3.8-flash-lite-tts` | Speech |
@@ -135,7 +144,7 @@ logs a warning and starts anyway.
 ## Development
 
 ```sh
-make dev     # Go server on :8081 + Vite on :5173 (proxying /api, /voices, /ws)
+make dev     # Go server on :8080 + Vite on :8081 (proxying /api, /voices, /ws)
 make test    # go vet, go test, TypeScript check
 make assets  # generate missing previews/greetings and exit
 ```
